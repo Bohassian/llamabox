@@ -1,16 +1,15 @@
 # llamabox
 
-A local LLM in Docker: llama.cpp's `llama-server` behind an OpenAI-compatible API at `http://127.0.0.1:8080/v1`. It serves several models, one at a time: each request names its model, and the server loads it on demand (unloading the previous one). Models run split between GPU and system RAM, so an 80B MoE model fits on a 12 GB card.
+A local LLM in Docker: llama.cpp's `llama-server` behind an OpenAI-compatible API at `http://127.0.0.1:8080/v1`.
 
-| Service | Role |
-|---|---|
-| `llama` | `llama-server` in router mode, serving every preset listed in `LLAMA_PRESETS`. |
-| `llama-pull` | One-shot: downloads the pinned GGUF of each listed preset that isn't already in the models volume, then exits. `llama` waits for it. |
+- Serves several models, **one at a time**. Each request names its model; the server loads it on demand and unloads the previous one.
+- Models run split between GPU and system RAM, so an 80B MoE model fits on a 12 GB card.
 
 ## Prerequisites
 
-- An NVIDIA GPU with at least 12 GB of VRAM and roughly 48 GB+ of system RAM; the MoE presets hold ~37 GB of weights in RAM. The numbers in this README come from a 12 GB RTX 4070.
-- Docker with the NVIDIA container toolkit:
+- An NVIDIA GPU with 12 GB+ of VRAM, and 48 GB+ of system RAM (the 80B models hold ~37 GB in RAM). Numbers in this README come from a 12 GB RTX 4070.
+- `curl` and `jq`, for the launcher.
+- Docker with Compose v2 and the NVIDIA container toolkit:
 
   ```bash
   curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey \
@@ -23,68 +22,94 @@ A local LLM in Docker: llama.cpp's `llama-server` behind an OpenAI-compatible AP
   sudo systemctl restart docker
 
   # Verify
-  docker info | grep -i runtime
   docker run --rm --gpus all nvidia/cuda:13.0.0-base-ubuntu22.04 nvidia-smi
   ```
 
 ## Quick start
 
 ```bash
-cp .env.example .env                   # set LLAMA_PRESETS to the models you want
-docker volume create llamabox-models   # once; compose never deletes it (not even `down -v`)
-docker compose build llama-pull        # needs PyPI once
-docker compose up -d                   # first run downloads each listed model (17-45 GB each)
-docker compose logs -f llama           # lists the models it serves, then "server is listening"
-curl -s http://localhost:8080/v1/models | jq '.data[].id'
+cp .env.example .env                              # pick models: LLAMA_PRESETS
+docker volume create llamabox-models              # once
+ln -s "$PWD/bin/llamabox" ~/.local/bin/llamabox   # or run bin/llamabox directly
+llamabox up                                       # first run downloads each model (17-45 GB each)
 ```
 
-The server starts with no model loaded, using next to no memory. The first request for a model loads it (~10–60 s from the page cache, longer from disk); later requests for the same model are immediate. Asking for a different model unloads the current one and loads the new one.
+- If your user isn't in the `docker` group, set `LLAMABOX_DOCKER=sudo docker` in `.env`.
+- The server starts with no model loaded. The first request for a model loads it: ~10–60 s from the page cache, longer from disk.
+- When you're done: `llamabox unload` frees the RAM and keeps the server up; `llamabox down` stops it. It doesn't restart after a reboot.
 
-Stop the container when you're done, since a loaded model holds its weights in RAM: `docker compose stop llama`. It uses `restart: "no"`, so it doesn't come back after a reboot.
+## The launcher
+
+`bin/llamabox` wraps `docker compose` and the server's model API. It works from any directory and reads settings from the environment, then `.env`.
+
+| Command | Does |
+|---|---|
+| `llamabox up` | Start the server, downloading any missing model first. Waits until it answers. Also applies `.env` changes. |
+| `llamabox down` | Stop and remove the container. The models volume is kept. |
+| `llamabox status` | Running or not, each model's state, and memory use. |
+| `llamabox load <id>` | Load a model now and wait for it (e.g. before starting a client). |
+| `llamabox unload [<id>]` | Free the loaded model's RAM. The next request reloads it. |
+| `llamabox logs` | Follow the server log. Extra args go to `docker compose logs`. |
+| `llamabox pull <preset>...` | Download presets without serving them. |
+
+`<id>` is a model id such as `qwen3-coder-next` (a preset's `ALIAS`), not a preset name.
 
 ## Models
 
-Each file in `llama/presets/` describes one model. `LLAMA_PRESETS` in `.env` (comma-separated) chooses which ones the server offers. Clients pick a model by its **model id**, the preset's `ALIAS`:
+Each file in `llama/presets/` is one model. `LLAMA_PRESETS` in `.env` (comma-separated) chooses which ones the server offers.
 
-| Preset | Model id (`ALIAS`) | Model | Use |
+| Preset | Model id | Model | Notes |
 |---|---|---|---|
-| `instruct` | `qwen3-next-80b-a3b` | Qwen3-Next-80B-A3B-Instruct (Q4_K_M, ~45 GB) | General; no thinking |
-| `coder-next` | `qwen3-coder-next` | Qwen3-Coder-Next (Q4_K_M, ~45 GB) | Coding-agent tuned; no thinking |
-| `thinking` | `qwen3-next-80b-a3b-thinking` | Qwen3-Next-80B-A3B-Thinking (Q4_K_M, ~45 GB) | Always thinks first; slower per step, better on hard problems |
-| `qwen3.8-27b` | `qwen3.8-27b` | Qwen3.8-27B (dense, UD-IQ4_XS, ~14.3 GB) | Thinks by default; 64k context. Doesn't fit in 12 GB VRAM, so it runs several times slower than the MoE presets |
+| `instruct` | `qwen3-next-80b-a3b` | Qwen3-Next-80B-A3B-Instruct, Q4_K_M (45 GiB) | General; no thinking |
+| `coder-next` | `qwen3-coder-next` | Qwen3-Coder-Next, Q4_K_M (45 GiB) | Tuned for coding agents; no thinking |
+| `thinking` | `qwen3-next-80b-a3b-thinking` | Qwen3-Next-80B-A3B-Thinking, Q4_K_M (45 GiB) | Always thinks first; better on hard problems |
+| `qwen3.8-27b` | `qwen3.8-27b` | Qwen3.8-27B (dense), UD-IQ4_XS (13 GiB) | Thinks; 64k context; several times slower (doesn't fit in 12 GB VRAM) |
 
-The first three share the same 80B-A3B MoE architecture, so memory, speed and tuning carry over between them.
+The first three share one architecture, so memory use and tuning carry over between them.
 
-A preset pins its GGUF (`MODEL_REPO`, `MODEL_REVISION`, `MODEL_FILE`) and sets the model's context length (`CONTEXT_LENGTH`), offload mode (`OFFLOAD=experts` for MoE, `layers` for dense), model id (`ALIAS`), recommended sampling, and any extra per-model flags (`EXTRA_ARGS`, e.g. `--reasoning-format deepseek` so thinking presets return their reasoning as `reasoning_content`). On startup, `llama/start.sh` turns the listed presets into the router's model list; the server flags shared by all models (q8_0 KV cache, flash attention, `--jinja` for tool calls, one slot) are set there too.
+What a preset sets:
 
-Downloads are stored under `/models/<repo>/<revision>/` in the `LLAMA_MODELS_VOLUME` volume, so bumping a pin fetches a fresh copy rather than reusing an old one.
+| Key | Meaning |
+|---|---|
+| `MODEL_REPO`, `MODEL_REVISION`, `MODEL_FILE` | The pinned GGUF on Hugging Face. Stored under `/models/<repo>/<revision>/`, so a new pin downloads a fresh copy. |
+| `ALIAS` | The model id clients send. Unique across presets. |
+| `CONTEXT_LENGTH` | Context window, in tokens. |
+| `OFFLOAD` | `experts` (MoE: tuned by `LLAMA_N_CPU_MOE`) or `layers` (dense: tuned by `LLAMA_N_GPU_LAYERS`). |
+| `TEMP`, `TOP_P`, `TOP_K`, `MIN_P` | Sampling defaults, from the model card. |
+| `EXTRA_ARGS` | Extra `llama-server` flags for this model, e.g. `--reasoning-format deepseek` to return thinking as `reasoning_content`. |
+
+Flags shared by every model (q8_0 KV cache, flash attention, `--jinja` for tool calls, one slot) are in `llama/start.sh`.
 
 ### Adding a model
 
-1. **Write a preset.** Copy a file in `llama/presets/` to `<name>.env` and change the pin, `CONTEXT_LENGTH`, `OFFLOAD`, `ALIAS` and sampling. Use the model card's recommended sampling, and pin `MODEL_REVISION` to a commit hash, not `main`. `ALIAS` must be unique across presets.
-2. **Download it and restart.** Add `<name>` to `LLAMA_PRESETS` in `.env`, then run `docker compose up -d`. llama-pull downloads the file, and the server restarts with the new model in its list. `docker compose logs llama` should show it, and so should `curl -s localhost:8080/v1/models`.
-3. **Register it with your clients.** Clients that keep their own list of models need an entry with the new `ALIAS` as its model id, usually alongside the context window (match `CONTEXT_LENGTH`), a max output length and whether it reasons (thinking models). Most clients read that list at startup, so restart them afterwards.
+1. **Write a preset.** Copy a file in `llama/presets/` to `<name>.env` and edit it. Pin `MODEL_REVISION` to a commit hash, not `main`.
+2. **Download and restart.** Add `<name>` to `LLAMA_PRESETS` in `.env`, then `llamabox up`. Check with `llamabox status`.
+3. **Register it with your clients.** Clients that keep their own model list need an entry with the new `ALIAS` as its id, usually with its context window (`CONTEXT_LENGTH`), max output length and whether it reasons. Restart them afterwards.
 
-To download a preset without serving it yet: `LLAMA_PRESETS=<name> docker compose run --rm llama-pull`.
-
-To remove a model, take it out of `LLAMA_PRESETS` and run `docker compose up -d`. Its file stays in the volume until you delete it.
+To remove a model, take it out of `LLAMA_PRESETS` and run `llamabox up`. Its file stays in the volume until you delete it.
 
 ## Using it
 
-Any OpenAI-compatible client works with base URL `http://127.0.0.1:8080/v1` and any API key. Every request must name a model id in its `model` field. To switch models, just ask for a different one.
+Point any OpenAI-compatible client at `http://127.0.0.1:8080/v1`, with any API key. Every request must set `model` to a model id; asking for a different one switches models.
 
 ```bash
-curl -s http://localhost:8080/v1/chat/completions -H 'Content-Type: application/json' \
+curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' \
   -d '{"model":"qwen3-next-80b-a3b","messages":[{"role":"user","content":"Say hi in five words."}]}' \
   | jq -r '.choices[0].message.content'
 ```
 
-`GET /v1/models` lists the model ids and shows which one is loaded.
+Model management endpoints (what `llamabox status`, `load` and `unload` use):
 
-Tool-call check: `tool_calls` should be populated and `content` empty. If `content` contains raw `<tool_call>` text instead, the chat template isn't being parsed.
+| Endpoint | Does |
+|---|---|
+| `GET /models` | Model ids and each one's state. |
+| `POST /models/load` `{"model": "<id>"}` | Start loading a model. |
+| `POST /models/unload` `{"model": "<id>"}` | Unload a model. |
+
+**Tool-call check.** The reply should have `tool_calls` set. Raw `<tool_call>` text in `content` means the chat template isn't being applied.
 
 ```bash
-curl -s http://localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -d '{
+curl -s localhost:8080/v1/chat/completions -H 'Content-Type: application/json' -d '{
   "model": "qwen3-next-80b-a3b",
   "messages": [{"role":"user","content":"How do I handle input in a Node2D? Look it up first."}],
   "tools": [{"type":"function","function":{"name":"search_docs","description":"Search local docs. CALL THIS BEFORE writing code against a documented API.","parameters":{"type":"object","properties":{"query":{"type":"string"},"k":{"type":"integer"}},"required":["query"]}}}]
@@ -93,34 +118,30 @@ curl -s http://localhost:8080/v1/chat/completions -H 'Content-Type: application/
 
 ### From other containers
 
-The port is published on 127.0.0.1 only. To let containers on another Docker network reach the server at `http://llama:8080/v1`, set in `.env`:
+The port is published on 127.0.0.1 only. To let containers on another Docker network reach `http://llama:8080/v1`, set in `.env`, then `llamabox up`:
 
 ```bash
 COMPOSE_FILE=docker-compose.yml:docker-compose.network.yml
 LLAMA_NETWORK=pibox-sandbox   # any existing network
 ```
 
-The network has to exist before `docker compose up`.
-
 ## Tuning
 
-Changes to `.env` or to a preset take effect after `docker compose up -d` (or `docker compose restart llama` if only a preset file changed).
+Apply changes with `llamabox up`. **If you only edited a preset file**, that doesn't restart the server: run `llamabox down && llamabox up`.
 
-`LLAMA_N_CPU_MOE` is the main speed knob for the MoE presets: the number of the 48 MoE expert layers kept in system RAM. Lower it to put more on the GPU; stop while `nvidia-smi` still shows some VRAM free with the model loaded. On a 12 GB card, 43 leaves ~2 GB headroom at 128k context and runs at roughly 220 tok/s prompt processing and 31–35 tok/s generation. For raw speed numbers, run `llama-bench` from the full image against the same file.
-
-For the dense `qwen3.8-27b` preset, `LLAMA_N_GPU_LAYERS` (of 64) is the knob instead: raise it until `nvidia-smi` shows VRAM nearly full. Every layer left in RAM is read from system memory on every token, so generation speed is bounded by RAM bandwidth.
-
-Context length is set per preset (`CONTEXT_LENGTH`). It's cheap to raise on Qwen3-Next (KV cache on only 12 of 48 layers) but not on Qwen3.8-27B, where KV memory comes out of the same VRAM as the GPU layers. Clients that track the context window must match.
-
-The container is capped at `LLAMA_MEM_LIMIT` and marked as the kernel's first OOM victim, so it can share a machine you're also working on. If `docker stats` shows it pinned at the cap, use a smaller quant rather than raising the cap.
+- **`LLAMA_N_CPU_MOE`** (80B models): how many of the 48 MoE expert layers stay in system RAM. Lower is faster until VRAM runs out; check `nvidia-smi` with a model loaded. On a 12 GB card, 43 leaves ~2 GB free at 128k context and gives ~220 tok/s prompt processing, 31–35 tok/s generation.
+- **`LLAMA_N_GPU_LAYERS`** (`qwen3.8-27b`): how many of its 64 layers go on the GPU. Higher is faster until VRAM runs out.
+- **`CONTEXT_LENGTH`** (per preset): cheap to raise on the 80B models, which keep KV cache on only 12 of 48 layers. On the 27B it uses the same VRAM as its GPU layers. Clients that track the context window must match.
+- **`LLAMA_MEM_LIMIT`** (default `42g`): the container's memory cap. It's also first in line for the kernel's OOM killer, so it can share a desktop machine. If `docker stats` shows it pinned at the cap, use a smaller quant rather than raising the cap.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `docker-compose.yml` | `llama` + `llama-pull`. |
+| `bin/llamabox` | The launcher. |
+| `docker-compose.yml` | `llama` (the server) and `llama-pull` (one-shot downloader it waits for). |
 | `docker-compose.network.yml` | Optional overlay to join an external network. |
 | `.env.example` | Settings; copy to `.env`. |
-| `llama/start.sh` | Entrypoint: builds the router's model list from the presets, sets the shared `llama-server` flags. |
+| `llama/start.sh` | Entrypoint: builds the model list from the presets, sets shared server flags. |
 | `llama/presets/` | One file per model. |
-| `llama-pull/` | GGUF downloader image (`huggingface_hub`, pinned). |
+| `llama-pull/` | Downloader image (`huggingface_hub`, pinned) and script. |

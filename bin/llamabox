@@ -1,0 +1,227 @@
+#!/usr/bin/env bash
+# llamabox: start, stop and inspect the local model server.
+#
+#   llamabox up               start (downloading missing presets), wait until ready
+#   llamabox down             stop and remove the container
+#   llamabox status           container state, each model's state, memory use
+#   llamabox load <id>        load a model now (unloads the current one)
+#   llamabox unload [<id>]    free a model's memory; the server keeps running
+#   llamabox logs [args...]   follow the server log (args go to `compose logs`)
+#   llamabox pull <preset>... download presets without serving them
+#
+# <id> is a model id (a preset's ALIAS), as listed by `llamabox status`.
+# Configuration comes from the environment, then from llamabox's .env (read as
+# data, never executed). LLAMABOX_DOCKER sets the docker command, e.g.
+# "sudo docker". Needs curl and jq.
+set -euo pipefail
+
+# This checkout, found through any symlinks to this script (such as
+# ~/.local/bin/llamabox).
+self="$0"
+while [[ -L "$self" ]]; do
+  link="$(readlink "$self")"
+  case "$link" in
+    /*) self="$link" ;;
+    *) self="$(dirname "$self")/$link" ;;
+  esac
+done
+root="$(cd "$(dirname "$self")/.." && pwd -P)"
+
+die() {
+  echo "llamabox: $*" >&2
+  exit 1
+}
+
+# A setting from the environment, else from .env, else empty. In .env, one
+# pair of surrounding quotes is removed, as Docker Compose does.
+cfg() {
+  local value
+  if [[ -n "${!1:-}" ]]; then
+    printf '%s\n' "${!1}"
+  elif [[ -f "$root/.env" ]]; then
+    value="$(sed -n "s/^$1=//p" "$root/.env" | tail -1)"
+    case "$value" in
+      \"*\" | \'*\') value="${value:1:${#value}-2}" ;;
+    esac
+    printf '%s\n' "$value"
+  fi
+}
+
+read -ra docker <<<"$(cfg LLAMABOX_DOCKER)"
+[[ ${#docker[@]} -gt 0 ]] || docker=(docker)
+port="$(cfg LLAMA_HOST_PORT)"
+url="http://127.0.0.1:${port:-8080}"
+container=llamabox-llama
+
+# Compose reads .env and COMPOSE_FILE relative to the project dir. Settings go
+# through .env or `-e`, never the environment: sudo would drop them.
+compose() {
+  (cd "$root" && "${docker[@]}" compose "$@")
+}
+
+need() {
+  command -v "$1" >/dev/null || die "needs $1 (not found on PATH)"
+}
+
+healthy() {
+  curl -fsS "$url/health" >/dev/null 2>&1
+}
+
+# Asks docker, else the server itself (docker may need sudo the user lacks).
+running() {
+  [[ "$("${docker[@]}" inspect -f '{{.State.Running}}' "$container" 2>/dev/null)" == true ]] || healthy
+}
+
+require_running() {
+  running || die "the server isn't running; start it with: llamabox up"
+}
+
+# Lines of "<id> <state>" from the router; state is loaded, loading, unloaded,
+# sleeping, ... or "failed" for a model whose last load failed.
+model_states() {
+  curl -fsS "$url/models" |
+    jq -r '.data[] | "\(.id) \(if .status.failed then "failed" else .status.value end)"'
+}
+
+model_state() {
+  model_states | awk -v id="$1" '$1 == id { print $2 }'
+}
+
+post() {
+  curl -fsS -X POST "$url$1" -H 'Content-Type: application/json' \
+    -d "$(jq -cn --arg m "$2" '{model: $m}')" >/dev/null
+}
+
+cmd_up() {
+  need curl
+  # Waits for llama-pull, which downloads any missing preset first.
+  compose up -d
+  echo "llamabox: waiting for the server..." >&2
+  for _ in $(seq 60); do
+    if healthy; then
+      cmd_status
+      return
+    fi
+    sleep 1
+  done
+  die "server not answering at $url after 60 s; see: llamabox logs"
+}
+
+cmd_down() {
+  compose down
+}
+
+cmd_status() {
+  need curl
+  need jq
+  if ! running; then
+    echo "server: stopped"
+    return
+  fi
+  echo "server: running at $url/v1"
+  if ! healthy; then
+    echo "(not answering yet; see: llamabox logs)"
+    return
+  fi
+  model_states | awk '{ printf "  %-32s %s\n", $1, $2 }'
+  "${docker[@]}" stats --no-stream --format 'memory: {{.MemUsage}}' "$container" 2>/dev/null || true
+}
+
+cmd_load() {
+  [[ $# -eq 1 ]] || die "usage: llamabox load <id>"
+  need curl
+  need jq
+  require_running
+  local id="$1" state
+  state="$(model_state "$id")"
+  [[ -n "$state" ]] || die "no model '$id'; known: $(model_states | awk '{ print $1 }' | paste -sd' ' -)"
+  if [[ "$state" == loaded ]]; then
+    echo "$id: already loaded"
+    return
+  fi
+  [[ "$state" == loading ]] || post /models/load "$id"
+  printf 'llamabox: loading %s' "$id" >&2
+  # The 80B presets take ~10-60 s from the page cache, minutes from disk.
+  # A model whose previous load failed still reads "failed" until the new
+  # attempt starts, so only trust "failed" once it has been "loading" (or
+  # after a few seconds, in case the attempt failed too fast to be seen).
+  local seen_loading=0 i
+  for i in $(seq 600); do
+    state="$(model_state "$id")"
+    case "$state" in
+      loaded)
+        echo >&2
+        echo "$id: loaded"
+        return
+        ;;
+      loading) seen_loading=1 ;;
+      failed)
+        if [[ $seen_loading -eq 1 || $i -gt 5 ]]; then
+          echo >&2
+          die "$id failed to load; see: llamabox logs"
+        fi
+        ;;
+    esac
+    printf '.' >&2
+    sleep 1
+  done
+  echo >&2
+  die "$id still not loaded after 10 min; see: llamabox logs"
+}
+
+cmd_unload() {
+  [[ $# -le 1 ]] || die "usage: llamabox unload [<id>]"
+  need curl
+  need jq
+  require_running
+  local ids id
+  if [[ $# -eq 1 ]]; then
+    [[ -n "$(model_state "$1")" ]] || die "no model '$1'"
+    ids="$1"
+  else
+    ids="$(model_states | awk '$2 == "loaded" || $2 == "loading" || $2 == "sleeping" { print $1 }')"
+    [[ -n "$ids" ]] || {
+      echo "nothing loaded"
+      return
+    }
+  fi
+  for id in $ids; do
+    post /models/unload "$id"
+    echo "$id: unloaded"
+  done
+}
+
+cmd_logs() {
+  compose logs -f "$@" llama
+}
+
+cmd_pull() {
+  [[ $# -ge 1 ]] || die "usage: llamabox pull <preset>..."
+  local presets
+  presets="$(
+    IFS=,
+    echo "$*"
+  )"
+  compose run --rm -e "LLAMA_PRESETS=$presets" llama-pull
+}
+
+usage() {
+  # The header comment, without its "# " prefixes.
+  awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$self" >&2
+  exit 2
+}
+
+[[ $# -ge 1 ]] || usage
+command="$1"
+shift
+case "$command" in
+  up) cmd_up "$@" ;;
+  down) cmd_down "$@" ;;
+  status) cmd_status "$@" ;;
+  load) cmd_load "$@" ;;
+  unload) cmd_unload "$@" ;;
+  logs) cmd_logs "$@" ;;
+  pull) cmd_pull "$@" ;;
+  -h | --help | help) usage ;;
+  *) die "unknown command '$command'; see: llamabox help" ;;
+esac
