@@ -1,0 +1,80 @@
+# llamabox: llama.cpp's llama-server serving one local chat model behind an
+# OpenAI-compatible API on 127.0.0.1:${LLAMA_HOST_PORT}. LLAMA_PRESET picks
+# the model from llama/presets/.
+#
+# To also join another compose project's network (e.g. pibox's sandbox), add
+# docker-compose.network.yml via COMPOSE_FILE in .env (see .env.example).
+
+name: llamabox
+
+services:
+  llama:
+    # Pinned 2026-11-15 to build b12407. Bump deliberately; not
+    # every bNNNN gets an image, so check the tag exists on ghcr.io first.
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda-b12407
+    container_name: llamabox-llama
+    # Holds ~37 GB of weights while up, so it stays down until started
+    # (`docker compose up -d`) and doesn't come back on reboot.
+    restart: "no"
+    # Cap memory (weights are mmapped, so over the cap it slows down rather
+    # than taking RAM from other apps), and make it the kernel's first OOM
+    # victim, so it can share a machine you're also working on.
+    mem_limit: "${LLAMA_MEM_LIMIT:-42g}"
+    oom_score_adj: 1000
+    depends_on:
+      llama-pull:
+        condition: service_completed_successfully
+    # Localhost only. The server reads a local file and makes no outbound calls.
+    ports:
+      - "127.0.0.1:${LLAMA_HOST_PORT:-8080}:8080"
+    volumes:
+      - models:/models:ro
+      - ./llama:/llama:ro
+    # llama/start.sh loads the model preset and holds the server flags.
+    entrypoint: ["/bin/sh", "/llama/start.sh"]
+    # Clients can send it anything. Still root (owns the model files) but with
+    # no capabilities.
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    pids_limit: 512
+    environment:
+      # Which model to serve: a file in llama/presets/. Switching to one not
+      # yet downloaded makes llama-pull fetch it (17-45 GB) first.
+      LLAMA_PRESET: "${LLAMA_PRESET:-instruct}"
+      # MoE expert layers kept in system RAM (Qwen3-Next family: 48 layers).
+      LLAMA_N_CPU_MOE: "${LLAMA_N_CPU_MOE:-44}"
+      # Layers on GPU for dense presets (Qwen3.8-27B: 64 layers).
+      LLAMA_N_GPU_LAYERS: "${LLAMA_N_GPU_LAYERS:-32}"
+    healthcheck:
+      # Only "ok" once the model has loaded. The image ships curl.
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 300s
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  # One-shot: downloads the current preset's pinned GGUF into the models
+  # volume. Skips without touching the network if it's already present.
+  llama-pull:
+    build:
+      context: ./llama-pull
+    image: llamabox-llama-pull:2
+    volumes:
+      - models:/models
+      - ./llama:/llama:ro
+    environment:
+      LLAMA_PRESET: "${LLAMA_PRESET:-instruct}"
+    restart: "no"
+
+volumes:
+  # Explicit name so another project's download can be reused: set
+  # LLAMA_MODELS_VOLUME to that volume (e.g. local_runner_llama-models).
+  models:
+    name: "${LLAMA_MODELS_VOLUME:-llamabox-models}"

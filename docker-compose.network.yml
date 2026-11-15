@@ -1,0 +1,19 @@
+# Optional overlay: also attach llama to an existing external network, so
+# containers on it reach the server at http://llama:8080/v1 without going
+# through the host port. Enable with, in .env:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.network.yml
+#   LLAMA_NETWORK=pibox-sandbox
+# The network must exist first (for pibox: pibox README, "Sandbox network").
+
+services:
+  llama:
+    networks:
+      # `default` stays so the host port can still be published.
+      default:
+      external:
+        aliases: [llama]
+
+networks:
+  external:
+    external: true
+    name: ${LLAMA_NETWORK:-pibox-sandbox}
