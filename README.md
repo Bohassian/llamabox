@@ -145,3 +145,7 @@ Apply changes with `llamabox up`. **If you only edited a preset file**, that doe
 | `llama/start.sh` | Entrypoint: builds the model list from the presets, sets shared server flags. |
 | `llama/presets/` | One file per model. |
 | `llama-pull/` | Downloader image (`huggingface_hub`, pinned) and script. |
+
+## License
+
+Licensed under the GNU General Public License, version 3 or (at your option) any later version (`GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full text.
