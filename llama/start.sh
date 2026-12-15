@@ -61,6 +61,9 @@ for name in $presets; do
       # Dense model: the preset's N_GPU_LAYERS whole layers on GPU. Raise N
       # until VRAM is nearly full.
       layers) echo "n-gpu-layers = ${N_GPU_LAYERS:?preset ${name}: OFFLOAD=layers needs N_GPU_LAYERS}" ;;
+      # Neither set: llama.cpp measures free VRAM at load time and picks the
+      # split itself, compute buffers included.
+      auto) ;;
       *) echo "llama: preset ${name} has unknown OFFLOAD '${OFFLOAD}'" >&2; exit 1 ;;
     esac
     echo "temp = ${TEMP}"

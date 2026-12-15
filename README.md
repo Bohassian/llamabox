@@ -63,7 +63,7 @@ Each file in `llama/presets/` is one model. `LLAMA_PRESETS` in `.env` (comma-sep
 | Preset | Model id | Model | Notes |
 |---|---|---|---|
 | `qwen4-35b-a3b` | `qwen4-35b-a3b` | Qwen4-35B-A3B (MoE), UD-Q6_K_XL (28 GiB + 20 GiB engram, read from disk) | Thinks; built for agentic coding; text only (no vision) |
-| `inkling-2-mini` | `inkling-2-mini` | Inkling 2 Mini (looped MoE), UD-IQ4_XS (15 GiB) | Thinks; meant as a review subagent. Not yet tested here: `N_CPU_MOE` and context are guesses |
+| `inkling-2-mini` | `inkling-2-mini` | Inkling 2 Mini (looped MoE), UD-IQ4_XS (15 GiB) | Thinks; meant as a review subagent. `OFFLOAD=auto`: ~31 tok/s on the 4070 |
 
 What a preset sets:
 
@@ -72,7 +72,7 @@ What a preset sets:
 | `MODEL_REPO`, `MODEL_REVISION`, `MODEL_FILE` | The pinned GGUF on Hugging Face. Stored under `/models/<repo>/<revision>/`, so a new pin downloads a fresh copy. For a split GGUF, name the `-00001-of-0000N` shard; every shard is downloaded. |
 | `ALIAS` | The model id clients send. Unique across presets. |
 | `CONTEXT_LENGTH` | Context window, in tokens. |
-| `OFFLOAD` | `experts` (MoE: needs `N_CPU_MOE`) or `layers` (dense: needs `N_GPU_LAYERS`). |
+| `OFFLOAD` | `experts` (MoE: needs `N_CPU_MOE`), `layers` (dense: needs `N_GPU_LAYERS`), or `auto` (llama.cpp sizes the split to free VRAM at load time). |
 | `N_CPU_MOE` | `experts` only: how many layers keep their MoE experts in system RAM. Lower is faster until VRAM runs out. |
 | `N_GPU_LAYERS` | `layers` only: how many whole layers go on the GPU. Higher is faster until VRAM runs out. |
 | `TEMP`, `TOP_P`, `TOP_K`, `MIN_P` | Sampling defaults, from the model card. |
