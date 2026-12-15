@@ -50,7 +50,7 @@ cfg() {
 read -ra docker <<<"$(cfg LLAMABOX_DOCKER)"
 [[ ${#docker[@]} -gt 0 ]] || docker=(docker)
 port="$(cfg LLAMA_HOST_PORT)"
-url="http://127.0.0.1:${port:-8080}"
+url="http://127.0.0.1:${port:-8700}"
 container=llamabox-llama
 
 # Compose reads .env and COMPOSE_FILE relative to the project dir. Settings go

@@ -56,7 +56,8 @@ for name in $presets; do
     case "$OFFLOAD" in
       # All layers on GPU, then push the MoE experts of the first N layers back
       # to system RAM. Lower N until VRAM is nearly full (watch nvidia-smi).
-      experts) echo "n-gpu-layers = 999"; echo "n-cpu-moe = ${LLAMA_N_CPU_MOE}" ;;
+      # A preset's N_CPU_MOE overrides LLAMA_N_CPU_MOE (for other layer counts).
+      experts) echo "n-gpu-layers = 999"; echo "n-cpu-moe = ${N_CPU_MOE:-$LLAMA_N_CPU_MOE}" ;;
       # Dense model: whole layers on GPU. Raise N until VRAM is nearly full.
       layers) echo "n-gpu-layers = ${LLAMA_N_GPU_LAYERS}" ;;
       *) echo "llama: preset ${name} has unknown OFFLOAD '${OFFLOAD}'" >&2; exit 1 ;;
@@ -80,7 +81,7 @@ set -- --models-preset "$ini"
 # One model in memory at a time: each holds ~14-37 GB of RAM plus most of the
 # VRAM, so loading a second one unloads the first.
 set -- "$@" --models-max 1
-set -- "$@" --host 0.0.0.0 --port 8080
+set -- "$@" --host 0.0.0.0 --port 8700
 # Default CORS reflects any origin, so any web page open in a browser on this
 # box could read responses from the server. CLI and server-side clients send no
 # Origin header and are unaffected.
