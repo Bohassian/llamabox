@@ -56,10 +56,11 @@ for name in $presets; do
     case "$OFFLOAD" in
       # All layers on GPU, then push the MoE experts of the first N layers back
       # to system RAM. Lower N until VRAM is nearly full (watch nvidia-smi).
-      # A preset's N_CPU_MOE overrides LLAMA_N_CPU_MOE (for other layer counts).
-      experts) echo "n-gpu-layers = 999"; echo "n-cpu-moe = ${N_CPU_MOE:-$LLAMA_N_CPU_MOE}" ;;
-      # Dense model: whole layers on GPU. Raise N until VRAM is nearly full.
-      layers) echo "n-gpu-layers = ${LLAMA_N_GPU_LAYERS}" ;;
+      # N is the preset's N_CPU_MOE.
+      experts) echo "n-gpu-layers = 999"; echo "n-cpu-moe = ${N_CPU_MOE:?preset ${name}: OFFLOAD=experts needs N_CPU_MOE}" ;;
+      # Dense model: the preset's N_GPU_LAYERS whole layers on GPU. Raise N
+      # until VRAM is nearly full.
+      layers) echo "n-gpu-layers = ${N_GPU_LAYERS:?preset ${name}: OFFLOAD=layers needs N_GPU_LAYERS}" ;;
       *) echo "llama: preset ${name} has unknown OFFLOAD '${OFFLOAD}'" >&2; exit 1 ;;
     esac
     echo "temp = ${TEMP}"
@@ -78,7 +79,7 @@ for name in $presets; do
 done
 
 set -- --models-preset "$ini"
-# One model in memory at a time: each holds ~14-37 GB of RAM plus most of the
+# One model in memory at a time: each holds tens of GB of RAM plus most of the
 # VRAM, so loading a second one unloads the first.
 set -- "$@" --models-max 1
 set -- "$@" --host 0.0.0.0 --port 8700

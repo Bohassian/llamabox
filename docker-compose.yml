@@ -14,7 +14,7 @@ services:
     # not every bNNNN gets an image, so check the tag exists on ghcr.io first.
     image: ghcr.io/ggml-org/llama.cpp:server-cuda-b13043
     container_name: llamabox-llama
-    # Holds up to ~37 GB of weights once a model is loaded, so it stays down
+    # Holds tens of GB of weights once a model is loaded, so it stays down
     # until started (`docker compose up -d`) and doesn't come back on reboot.
     restart: "no"
     # Cap memory (weights are mmapped, so over the cap it slows down rather
@@ -42,11 +42,7 @@ services:
     environment:
       # Models to serve: files in llama/presets/, comma-separated. Must be
       # downloaded (llama-pull, below, fetches any that aren't).
-      LLAMA_PRESETS: "${LLAMA_PRESETS:-instruct}"
-      # MoE expert layers kept in system RAM (Qwen3-Next family: 48 layers).
-      LLAMA_N_CPU_MOE: "${LLAMA_N_CPU_MOE:-44}"
-      # Layers on GPU for dense presets (Qwen3.8-27B: 64 layers).
-      LLAMA_N_GPU_LAYERS: "${LLAMA_N_GPU_LAYERS:-32}"
+      LLAMA_PRESETS: "${LLAMA_PRESETS:-qwen4-35b-a3b}"
     healthcheck:
       # The router answers "ok" as soon as it's up; models load per request.
       # The image ships curl.
@@ -76,7 +72,7 @@ services:
       # rebuild (the image only needs rebuilding for the Dockerfile itself).
       - ./llama-pull/pull.sh:/usr/local/bin/pull.sh:ro
     environment:
-      LLAMA_PRESETS: "${LLAMA_PRESETS:-instruct}"
+      LLAMA_PRESETS: "${LLAMA_PRESETS:-qwen4-35b-a3b}"
     restart: "no"
 
 volumes:

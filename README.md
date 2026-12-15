@@ -3,11 +3,11 @@
 A local LLM in Docker: llama.cpp's `llama-server` behind an OpenAI-compatible API at `http://127.0.0.1:8700/v1`.
 
 - Serves several models, **one at a time**. Each request names its model; the server loads it on demand and unloads the previous one.
-- Models run split between GPU and system RAM, so an 80B MoE model fits on a 12 GB card.
+- Models run split between GPU and system RAM, so a 35B MoE model (48 GiB on disk) runs on a 12 GB card.
 
 ## Prerequisites
 
-- An NVIDIA GPU with 12 GB+ of VRAM, and 48 GB+ of system RAM (the 80B models hold ~37 GB in RAM). Numbers in this README come from a 12 GB RTX 4070.
+- An NVIDIA GPU with 12 GB+ of VRAM, and 48 GB+ of system RAM. Numbers in this README come from a 12 GB RTX 4070.
 - `curl` and `jq`, for the launcher.
 - Docker with Compose v2 and the NVIDIA container toolkit:
 
@@ -31,7 +31,7 @@ A local LLM in Docker: llama.cpp's `llama-server` behind an OpenAI-compatible AP
 cp .env.example .env                              # pick models: LLAMA_PRESETS
 docker volume create llamabox-models              # once
 ln -s "$PWD/bin/llamabox" ~/.local/bin/llamabox   # or run bin/llamabox directly
-llamabox up                                       # first run downloads each model (17-52 GB each)
+llamabox up                                       # first run downloads each model (~52 GB for qwen4)
 ```
 
 - If your user isn't in the `docker` group, set `LLAMABOX_DOCKER=sudo docker` in `.env`.
@@ -54,7 +54,7 @@ llamabox up                                       # first run downloads each mod
 | `llamabox backup [<preset>...]` | Copy models to the NFS share (all of them, or just these presets). See [Backing up models](#backing-up-models). |
 | `llamabox restore [<preset>...]` | Copy models back from the share into the volume. |
 
-`<id>` is a model id such as `qwen3-coder-next` (a preset's `ALIAS`), not a preset name.
+`<id>` is a model id such as `qwen4-35b-a3b` (a preset's `ALIAS`), not a preset name.
 
 ## Models
 
@@ -62,13 +62,7 @@ Each file in `llama/presets/` is one model. `LLAMA_PRESETS` in `.env` (comma-sep
 
 | Preset | Model id | Model | Notes |
 |---|---|---|---|
-| `instruct` | `qwen3-next-80b-a3b` | Qwen3-Next-80B-A3B-Instruct, Q4_K_M (45 GiB) | General; no thinking |
-| `coder-next` | `qwen3-coder-next` | Qwen3-Coder-Next, Q4_K_M (45 GiB) | Tuned for coding agents; no thinking |
-| `thinking` | `qwen3-next-80b-a3b-thinking` | Qwen3-Next-80B-A3B-Thinking, Q4_K_M (45 GiB) | Always thinks first; better on hard problems |
-| `qwen3.8-27b` | `qwen3.8-27b` | Qwen3.8-27B (dense), UD-IQ4_XS (13 GiB) | Thinks; 64k context; several times slower (doesn't fit in 12 GB VRAM) |
 | `qwen4-35b-a3b` | `qwen4-35b-a3b` | Qwen4-35B-A3B (MoE), UD-Q6_K_XL (28 GiB + 20 GiB engram, read from disk) | Thinks; built for agentic coding; text only (no vision) |
-
-The first three share one architecture, so memory use and tuning carry over between them.
 
 What a preset sets:
 
@@ -77,8 +71,9 @@ What a preset sets:
 | `MODEL_REPO`, `MODEL_REVISION`, `MODEL_FILE` | The pinned GGUF on Hugging Face. Stored under `/models/<repo>/<revision>/`, so a new pin downloads a fresh copy. For a split GGUF, name the `-00001-of-0000N` shard; every shard is downloaded. |
 | `ALIAS` | The model id clients send. Unique across presets. |
 | `CONTEXT_LENGTH` | Context window, in tokens. |
-| `OFFLOAD` | `experts` (MoE: tuned by `LLAMA_N_CPU_MOE`) or `layers` (dense: tuned by `LLAMA_N_GPU_LAYERS`). |
-| `N_CPU_MOE` | Optional, `experts` only: overrides `LLAMA_N_CPU_MOE` for a model with a different layer count. |
+| `OFFLOAD` | `experts` (MoE: needs `N_CPU_MOE`) or `layers` (dense: needs `N_GPU_LAYERS`). |
+| `N_CPU_MOE` | `experts` only: how many layers keep their MoE experts in system RAM. Lower is faster until VRAM runs out. |
+| `N_GPU_LAYERS` | `layers` only: how many whole layers go on the GPU. Higher is faster until VRAM runs out. |
 | `TEMP`, `TOP_P`, `TOP_K`, `MIN_P` | Sampling defaults, from the model card. |
 | `EXTRA_ARGS` | Extra `llama-server` flags for this model, e.g. `--reasoning-format deepseek` to return thinking as `reasoning_content`. |
 
@@ -98,7 +93,7 @@ Point any OpenAI-compatible client at `http://127.0.0.1:8700/v1`, with any API k
 
 ```bash
 curl -s localhost:8700/v1/chat/completions -H 'Content-Type: application/json' \
-  -d '{"model":"qwen3-next-80b-a3b","messages":[{"role":"user","content":"Say hi in five words."}]}' \
+  -d '{"model":"qwen4-35b-a3b","messages":[{"role":"user","content":"Say hi in five words."}]}' \
   | jq -r '.choices[0].message.content'
 ```
 
@@ -114,7 +109,7 @@ Model management endpoints (what `llamabox status`, `load` and `unload` use):
 
 ```bash
 curl -s localhost:8700/v1/chat/completions -H 'Content-Type: application/json' -d '{
-  "model": "qwen3-next-80b-a3b",
+  "model": "qwen4-35b-a3b",
   "messages": [{"role":"user","content":"How do I handle input in a Node2D? Look it up first."}],
   "tools": [{"type":"function","function":{"name":"search_docs","description":"Search local docs. CALL THIS BEFORE writing code against a documented API.","parameters":{"type":"object","properties":{"query":{"type":"string"},"k":{"type":"integer"}},"required":["query"]}}}]
 }' | jq '.choices[0].message | {content, tool_calls}'
@@ -133,10 +128,8 @@ LLAMA_NETWORK=pibox-sandbox   # any existing network
 
 Apply changes with `llamabox up`. **If you only edited a preset file**, that doesn't restart the server: run `llamabox down && llamabox up`.
 
-- **`LLAMA_N_CPU_MOE`** (80B models): how many of the 48 MoE expert layers stay in system RAM. Lower is faster until VRAM runs out; check `nvidia-smi` with a model loaded. On a 12 GB card, 43 leaves ~2 GB free at 128k context and gives ~220 tok/s prompt processing, 31–35 tok/s generation.
-- **`N_CPU_MOE`** (in `qwen4-35b-a3b.env`): the same, for its 40 layers. Starts at 34, which leaves room for the 128k KV cache on 12 GB (each step is ~0.8 GiB of Q6 experts); lower it until VRAM runs out.
-- **`LLAMA_N_GPU_LAYERS`** (`qwen3.8-27b`): how many of its 64 layers go on the GPU. Higher is faster until VRAM runs out.
-- **`CONTEXT_LENGTH`** (per preset): cheap to raise on the 80B models, which keep KV cache on only 12 of 48 layers. On the 27B it uses the same VRAM as its GPU layers. Clients that track the context window must match.
+- **`N_CPU_MOE`** (per preset): how many layers keep their MoE experts in system RAM. Lower is faster until VRAM runs out; check `nvidia-smi` with a model loaded. `qwen4-35b-a3b` (40 layers) starts at 34, which leaves room for the 128k KV cache on 12 GB (each step is ~0.8 GiB of Q6 experts); lower it until VRAM runs out.
+- **`CONTEXT_LENGTH`** (per preset): cheap to raise on `qwen4-35b-a3b`, which keeps KV cache on only 10 of 40 layers. Clients that track the context window must match.
 - **`LLAMA_MEM_LIMIT`** (default `42g`): the container's memory cap. It's also first in line for the kernel's OOM killer, so it can share a desktop machine. If `docker stats` shows it pinned at the cap, use a smaller quant rather than raising the cap.
 
 ## Backing up models
@@ -166,7 +159,7 @@ llamabox backup qwen4-35b-a3b    # one preset
 llamabox restore                 # everything on the share
 ```
 
-The first backup is large (~220 GB with every preset). Over gigabit Ethernet that takes about 35 minutes.
+The first backup is large (~52 GB for qwen4). Over gigabit Ethernet that takes about 8 minutes.
 
 ## Layout
 

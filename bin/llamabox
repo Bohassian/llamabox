@@ -143,7 +143,7 @@ cmd_load() {
   fi
   [[ "$state" == loading ]] || post /models/load "$id"
   printf 'llamabox: loading %s' "$id" >&2
-  # The 80B presets take ~10-60 s from the page cache, minutes from disk.
+  # Big models take ~10-60 s from the page cache, minutes from disk.
   # A model whose previous load failed still reads "failed" until the new
   # attempt starts, so only trust "failed" once it has been "loading" (or
   # after a few seconds, in case the attempt failed too fast to be seen).
