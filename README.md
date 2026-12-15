@@ -63,6 +63,7 @@ Each file in `llama/presets/` is one model. `LLAMA_PRESETS` in `.env` (comma-sep
 | Preset | Model id | Model | Notes |
 |---|---|---|---|
 | `qwen4-35b-a3b` | `qwen4-35b-a3b` | Qwen4-35B-A3B (MoE), UD-Q6_K_XL (28 GiB + 20 GiB engram, read from disk) | Thinks; built for agentic coding; text only (no vision) |
+| `inkling-2-mini` | `inkling-2-mini` | Inkling 2 Mini (looped MoE), UD-IQ4_XS (15 GiB) | Thinks; meant as a review subagent. Not yet tested here: `N_CPU_MOE` and context are guesses |
 
 What a preset sets:
 
