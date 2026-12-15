@@ -51,6 +51,8 @@ llamabox up                                       # first run downloads each mod
 | `llamabox unload [<id>]` | Free the loaded model's RAM. The next request reloads it. |
 | `llamabox logs` | Follow the server log. Extra args go to `docker compose logs`. |
 | `llamabox pull <preset>...` | Download presets without serving them. |
+| `llamabox backup [<preset>...]` | Copy models to the NFS share (all of them, or just these presets). See [Backing up models](#backing-up-models). |
+| `llamabox restore [<preset>...]` | Copy models back from the share into the volume. |
 
 `<id>` is a model id such as `qwen3-coder-next` (a preset's `ALIAS`), not a preset name.
 
@@ -137,6 +139,35 @@ Apply changes with `llamabox up`. **If you only edited a preset file**, that doe
 - **`CONTEXT_LENGTH`** (per preset): cheap to raise on the 80B models, which keep KV cache on only 12 of 48 layers. On the 27B it uses the same VRAM as its GPU layers. Clients that track the context window must match.
 - **`LLAMA_MEM_LIMIT`** (default `42g`): the container's memory cap. It's also first in line for the kernel's OOM killer, so it can share a desktop machine. If `docker stats` shows it pinned at the cap, use a smaller quant rather than raising the cap.
 
+## Backing up models
+
+`llamabox backup` copies the models volume to an NFS share, such as a NAS, into `llamabox-models/` inside the export. It uses the same `<repo>/<revision>/` layout as the volume. `llamabox restore` copies models back, so a wiped or new machine doesn't have to download them again. Both copy only missing or changed files and never delete anything. A model you remove locally stays on the share. An interrupted copy resumes where it stopped.
+
+Docker mounts the share only while a backup or restore runs, so the host needs no fstab entry. The NFS client (`nfs-common`) must be installed.
+
+**On the NAS** (TrueNAS: Shares → UNIX (NFS) Shares → your share → Edit):
+
+- **Networks/Hosts:** limit the share to this machine's IP.
+- **Advanced → Mapall User / Mapall Group:** set to the user and group that own the dataset. The copy runs as root, and NFS maps root to `nobody` by default, so without this the copy fails with "Permission denied". Maproot User `root` / Group `wheel` also works but gives this machine root on the share.
+- **System → Services → NFS:** running, with NFSv4 enabled. If you only enable NFSv3, set `LLAMA_BACKUP_NFS_OPTS=nfsvers=3`.
+
+**In `.env`:**
+
+```bash
+LLAMA_BACKUP_NFS_HOST=192.168.1.10   # the NAS (an IP is safest)
+LLAMA_BACKUP_NFS_PATH=/mnt/data      # the exported path
+```
+
+Then:
+
+```bash
+llamabox backup                  # everything in the volume
+llamabox backup qwen4-35b-a3b    # one preset
+llamabox restore                 # everything on the share
+```
+
+The first backup is large (~220 GB with every preset). Over gigabit Ethernet that takes about 35 minutes.
+
 ## Layout
 
 | Path | What |
@@ -144,10 +175,11 @@ Apply changes with `llamabox up`. **If you only edited a preset file**, that doe
 | `bin/llamabox` | The launcher. |
 | `docker-compose.yml` | `llama` (the server) and `llama-pull` (one-shot downloader it waits for). |
 | `docker-compose.network.yml` | Optional overlay to join an external network. |
+| `docker-compose.backup.yml` | Overlay for `backup`/`restore`: the NFS volume and the copy job. The launcher adds it. |
 | `.env.example` | Settings; copy to `.env`. |
 | `llama/start.sh` | Entrypoint: builds the model list from the presets, sets shared server flags. |
 | `llama/presets/` | One file per model. |
-| `llama-pull/` | Downloader image (`huggingface_hub`, pinned) and script. |
+| `llama-pull/` | Downloader image (`huggingface_hub`, pinned, and rsync), `pull.sh` (downloads), and `sync.sh` (backup/restore). |
 
 ## License
 

@@ -8,6 +8,8 @@
 #   llamabox unload [<id>]    free a model's memory; the server keeps running
 #   llamabox logs [args...]   follow the server log (args go to `compose logs`)
 #   llamabox pull <preset>... download presets without serving them
+#   llamabox backup [<preset>...]   copy models to the NFS share (default: all)
+#   llamabox restore [<preset>...]  copy models back from the share (default: all)
 #
 # <id> is a model id (a preset's ALIAS), as listed by `llamabox status`.
 # Configuration comes from the environment, then from llamabox's .env (read as
@@ -205,6 +207,20 @@ cmd_pull() {
   compose run --rm -e "LLAMA_PRESETS=$presets" llama-pull
 }
 
+# backup|restore [<preset>...]: runs sync.sh with the NFS overlay. The share's
+# volume is removed before and after, so it always has the current settings.
+cmd_sync() {
+  local mode="$1" status=0
+  shift
+  [[ -n "$(cfg LLAMA_BACKUP_NFS_HOST)" ]] ||
+    die "set LLAMA_BACKUP_NFS_HOST (and LLAMA_BACKUP_NFS_PATH) in .env; see .env.example"
+  "${docker[@]}" volume rm llamabox-nas >/dev/null 2>&1 || true
+  compose -f docker-compose.yml -f docker-compose.backup.yml \
+    run --rm llama-backup "$mode" "$@" || status=$?
+  "${docker[@]}" volume rm llamabox-nas >/dev/null 2>&1 || true
+  return $status
+}
+
 usage() {
   # The header comment, without its "# " prefixes.
   awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$self" >&2
@@ -222,6 +238,8 @@ case "$command" in
   unload) cmd_unload "$@" ;;
   logs) cmd_logs "$@" ;;
   pull) cmd_pull "$@" ;;
+  backup) cmd_sync backup "$@" ;;
+  restore) cmd_sync restore "$@" ;;
   -h | --help | help) usage ;;
   *) die "unknown command '$command'; see: llamabox help" ;;
 esac
