@@ -64,7 +64,7 @@ services:
   llama-pull:
     build:
       context: ./llama-pull
-    image: llamabox-llama-pull:3
+    image: llamabox-llama-pull:4
     volumes:
       - models:/models
       - ./llama:/llama:ro
