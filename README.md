@@ -62,7 +62,7 @@ Each file in `llama/presets/` is one model. `LLAMA_PRESETS` in `.env` (comma-sep
 
 | Preset | Model id | Model | Notes |
 |---|---|---|---|
-| `qwen4-35b-a3b` | `qwen4-35b-a3b` | Qwen4-35B-A3B (MoE), UD-Q6_K_XL (28 GiB + 20 GiB engram, read from disk) | Thinks; built for agentic coding; text only (no vision) |
+| `qwen4-35b-a3b` | `qwen4-35b-a3b` | Qwen4-35B-A3B (MoE), UD-Q6_K_XL (28 GiB + 20 GiB engram, read from disk) | Thinks; built for agentic coding; reads images (vision projector, 0.84 GiB) |
 | `inkling-2-mini` | `inkling-2-mini` | Inkling 2 Mini (looped MoE), UD-IQ4_XS (15 GiB) | Thinks; meant as a review subagent. `OFFLOAD=auto`: ~31 tok/s on the 4070 |
 
 What a preset sets:
@@ -70,6 +70,7 @@ What a preset sets:
 | Key | Meaning |
 |---|---|
 | `MODEL_REPO`, `MODEL_REVISION`, `MODEL_FILE` | The pinned GGUF on Hugging Face. Stored under `/models/<repo>/<revision>/`, so a new pin downloads a fresh copy. For a split GGUF, name the `-00001-of-0000N` shard; every shard is downloaded. |
+| `MMPROJ_FILE` | Optional. The vision projector GGUF, from the same repo and revision. Lets the model read images in requests. It's loaded on the GPU, so it takes VRAM. |
 | `ALIAS` | The model id clients send. Unique across presets. |
 | `CONTEXT_LENGTH` | Context window, in tokens. |
 | `OFFLOAD` | `experts` (MoE: needs `N_CPU_MOE`), `layers` (dense: needs `N_GPU_LAYERS`), or `auto` (llama.cpp sizes the split to free VRAM at load time). |
@@ -116,6 +117,22 @@ curl -s localhost:8700/v1/chat/completions -H 'Content-Type: application/json' -
 }' | jq '.choices[0].message | {content, tool_calls}'
 ```
 
+**Image check** (models with `MMPROJ_FILE`). The reply should describe the picture. An error saying images aren't supported means the projector isn't loaded.
+
+The image goes through a pipe, not the command line: Linux caps one argument at 128 KiB, and an encoded screenshot is often bigger.
+
+```bash
+base64 -w0 some-picture.png | jq -Rs '{
+  model: "qwen4-35b-a3b",
+  messages: [{role: "user", content: [
+    {type: "text", text: "What is in this image?"},
+    {type: "image_url", image_url: {url: ("data:image/png;base64," + .)}}]}]
+}' | curl -s localhost:8700/v1/chat/completions -H 'Content-Type: application/json' -d @- \
+  | jq -r '.choices[0].message.content'
+```
+
+Each image takes context tokens, like text. Clients need to know the model reads images: in Pi's `models.json`, add `"input": ["text", "image"]` to its entry.
+
 ### From other containers
 
 The port is published on 127.0.0.1 only. To let containers on another Docker network reach `http://llama:8700/v1`, set in `.env`, then `llamabox up`:
@@ -129,7 +146,7 @@ LLAMA_NETWORK=pibox-sandbox   # any existing network
 
 Apply changes with `llamabox up`. **If you only edited a preset file**, that doesn't restart the server: run `llamabox down && llamabox up`.
 
-- **`N_CPU_MOE`** (per preset): how many layers keep their MoE experts in system RAM. Lower is faster until VRAM runs out; check `nvidia-smi` with a model loaded. `qwen4-35b-a3b` (40 layers) starts at 34, which leaves room for the 128k KV cache on 12 GB (each step is ~0.8 GiB of Q6 experts); lower it until VRAM runs out.
+- **`N_CPU_MOE`** (per preset): how many layers keep their MoE experts in system RAM. Lower is faster until VRAM runs out; check `nvidia-smi` with a model loaded. `qwen4-35b-a3b` (40 layers) starts at 34, which leaves room for the 128k KV cache on 12 GB (each step is ~0.8 GiB of Q6 experts); lower it until VRAM runs out. The vision projector also sits in VRAM; if a load fails for lack of it, raise `N_CPU_MOE` by one or two.
 - **`CONTEXT_LENGTH`** (per preset): cheap to raise on `qwen4-35b-a3b`, which keeps KV cache on only 10 of 40 layers. Clients that track the context window must match.
 - **`LLAMA_MEM_LIMIT`** (default `42g`): the container's memory cap. It's also first in line for the kernel's OOM killer, so it can share a desktop machine. If `docker stats` shows it pinned at the cap, use a smaller quant rather than raising the cap.
 
