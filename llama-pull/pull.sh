@@ -43,6 +43,11 @@ for name in $presets; do
     . "/llama/presets/${name}.env"
     dest="/models/${MODEL_REPO}/${MODEL_REVISION}"
     files="$(model_files "$MODEL_FILE")"
+    # The optional vision projector comes from the same repo and revision.
+    if [ -n "${MMPROJ_FILE:-}" ]; then
+      files="${files}
+${MMPROJ_FILE}"
+    fi
     missing=""
     for f in $files; do
       [ -f "${dest}/${f}" ] || missing="${missing} ${f}"

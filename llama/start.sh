@@ -53,6 +53,15 @@ for name in $presets; do
     echo "[${ALIAS}]"
     echo "model = ${model}"
     echo "ctx-size = ${CONTEXT_LENGTH}"
+    # Optional vision projector: lets the model read images in requests.
+    if [ -n "${MMPROJ_FILE:-}" ]; then
+      mmproj="/models/${MODEL_REPO}/${MODEL_REVISION}/${MMPROJ_FILE}"
+      if [ ! -f "$mmproj" ]; then
+        echo "llama: preset ${name}: vision projector missing ($mmproj); run llama-pull" >&2
+        exit 1
+      fi
+      echo "mmproj = ${mmproj}"
+    fi
     case "$OFFLOAD" in
       # All layers on GPU, then push the MoE experts of the first N layers back
       # to system RAM. Lower N until VRAM is nearly full (watch nvidia-smi).
