@@ -10,9 +10,11 @@ name: llamabox
 
 services:
   llama:
-    # Pinned 2026-12-08 to build b13043 (b13000+ for Qwen4). Bump deliberately;
-    # not every bNNNN gets an image, so check the tag exists on ghcr.io first.
-    image: ghcr.io/ggml-org/llama.cpp:server-cuda-b13043
+    # Pinned 2026-12-20 to build b13537 (image built 2026-12-20; b13465+ for
+    # Mistral 5 Nano's "nemochonk" architecture, b13000+ for Qwen4). The digest
+    # makes the pull fail if the tag is ever moved. Bump deliberately; not
+    # every bNNNN gets an image, so check the tag exists on ghcr.io first.
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda-b13537@sha256:d940224284b7cff401b03b7b66e322ab76afbccfb09107d1a13f8e256ddface3
     container_name: llamabox-llama
     # Holds tens of GB of weights once a model is loaded, so it stays down
     # until started (`docker compose up -d`) and doesn't come back on reboot.

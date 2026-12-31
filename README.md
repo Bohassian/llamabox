@@ -64,6 +64,7 @@ Each file in `llama/presets/` is one model. `LLAMA_PRESETS` in `.env` (comma-sep
 |---|---|---|---|
 | `qwen4-35b-a3b` | `qwen4-35b-a3b` | Qwen4-35B-A3B (MoE), UD-Q6_K_XL (28 GiB + 20 GiB engram, read from disk) | Thinks; built for agentic coding; reads images (vision projector, 0.84 GiB) |
 | `inkling-2-mini` | `inkling-2-mini` | Inkling 2 Mini (looped MoE), UD-IQ4_XS (15 GiB) | Thinks; meant as a review subagent. `OFFLOAD=auto`: ~31 tok/s on the 4070 |
+| `mistral-5-nano` | `mistral-5-nano` | Mistral 5 Nano preview (MoE, 95B, 7B active), UD-Q3_K_XL (46.5 GiB) | Thinks; reads images (vision projector, 3.1 GiB, in RAM: slower image encoding). Experimental preview. ~27 tok/s, ~540 tok/s prompt processing on the 4070 (slower until the experts are cached after a restart) |
 
 What a preset sets:
 
